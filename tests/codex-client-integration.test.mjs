@@ -73,7 +73,7 @@ async function layout(workspaceOverride = null) {
   const source = join(root, 'source'); const workspace = workspaceOverride || join(root, 'workspace'); const home = join(root, 'codex-home');
   await mkdir(source); if (!workspaceOverride) await mkdir(workspace); await mkdir(home);
   const originalSkill = await readFile(join(repository, 'skills/cursor-subagent/SKILL.md'));
-  for (const path of ['.codex-plugin/plugin.json', 'README.md', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/recording-mcp-proxy.mjs', 'scripts/cursor-subagent-bootstrap.mjs']) {
+  for (const path of ['.codex-plugin/plugin.json', 'README.md', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/grok-build-adapter.mjs', 'scripts/recording-mcp-proxy.mjs', 'scripts/cursor-subagent-bootstrap.mjs']) {
     await mkdir(join(source, path, '..'), { recursive: true }); await cp(join(repository, path), join(source, path));
   }
   await cp(join(repository, 'skills'), join(source, 'skills'), { recursive: true });

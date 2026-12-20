@@ -1,0 +1,34 @@
+{
+  "initialize": {
+    "protocolVersion": 1,
+    "agentCapabilities": { "loadSession": true },
+    "authMethods": [{ "id": "cached_token" }, { "id": "grok.com" }]
+  },
+  "authenticate": { "_meta": { "auth_mode": "Oidc", "backend_billed": true } },
+  "session": {
+    "modes": {
+      "currentModeId": "default",
+      "availableModes": [{ "id": "default", "name": "Agent" }, { "id": "plan", "name": "Plan" }, { "id": "ask", "name": "Ask" }]
+    },
+    "models": {
+      "currentModelId": "grok-4.7",
+      "availableModels": [{ "modelId": "grok-4.7", "name": "Grok 4.7" }, { "modelId": "grok-4.6", "name": "Grok 4.6" }]
+    }
+  },
+  "setModel": {
+    "_meta": {
+      "modelState": {
+        "currentModelId": "grok-4.7",
+        "availableModels": [{
+          "modelId": "grok-4.7",
+          "_meta": {
+            "agentType": "grok-build-plan",
+            "reasoningEffort": "high",
+            "contextWindow": 500000,
+            "modelOptions": [{ "id": "fast", "currentValue": "false" }]
+          }
+        }]
+      }
+    }
+  }
+}

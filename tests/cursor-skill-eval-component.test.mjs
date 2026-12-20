@@ -219,10 +219,11 @@ test('candidate inventory detects oracle drift independently of skill and exclud
   const load = async (path) => Buffer.from(path.endsWith('/cursor-eval-scenario.mjs') ? 'oracle-v1' : 'unchanged');
   const first = await readEvaluatorInventory('/first-checkout', load);
   assert.deepEqual(await readEvaluatorInventory('/another-checkout', load), first);
-  for (const input of ['tests/codex-request-measurement.mjs', 'scripts/cursor-eval-scenario.mjs', 'scripts/eval-token-usage.mjs', 'scripts/cursor-model-adapter.mjs',
+  for (const input of ['tests/codex-request-measurement.mjs', 'scripts/cursor-eval-scenario.mjs', 'scripts/eval-token-usage.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/grok-build-adapter.mjs',
     'tests/fixtures/release-model-discovery-preload.mjs', 'tests/fixtures/cursor-eval-model-catalog.json',
     'tests/fixtures/cursor-model-catalog-1.0.31.json', 'tests/fixtures/fake-codex-cli-v01521.mjs',
     'tests/codex-client-oracle-support.mjs', 'tests/release-e2e-oracle-support.mjs', 'tests/fixtures/release-generation-acp.mjs',
+    'tests/fixtures/fake-grok-build.mjs', 'tests/fixtures/grok-build-v2.0.25.golden.json',
     'tests/fixtures/codex-v01540-adapter.mjs', 'tests/fixtures/codex-v01540-adapter.golden.json']) {
     const changed = await readEvaluatorInventory('/first-checkout', async (path) =>
       path === `/first-checkout/${input}` ? Buffer.from('changed evaluator input') : load(path));

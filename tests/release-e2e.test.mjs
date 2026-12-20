@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import test from 'node:test';
-import { fileURLToPath } from 'node:url';
+import { fileURLToPath, pathToFileURL } from 'node:url';
 import { promisify } from 'node:util';
 import { MARKER_NAME, normalizeManifestBytes, runBootstrap } from '../scripts/cursor-subagent-bootstrap.mjs';
 import { materializeScenario, parseScenarioCorpus } from '../scripts/cursor-eval-scenario.mjs';
@@ -29,7 +29,8 @@ const MANAGED_PLUGIN_ID = 'agents-cursor-subagent-plugin';
 const SHA256 = /^[0-9a-f]{64}$/;
 // Immutable evidence owner for the actual pre-SW runtime/skill pair, not a schema mock.
 const PRE_SW_REVISION = 'b8a1e5c90cc6bc82362a7c174e42ff49e649e40d';
-const payloadPaths = ['.codex-plugin/plugin.json', 'README.md', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/recording-mcp-proxy.mjs', 'scripts/cursor-subagent-bootstrap.mjs', 'skills'];
+const legacyPayloadPaths = ['.codex-plugin/plugin.json', 'README.md', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/recording-mcp-proxy.mjs', 'scripts/cursor-subagent-bootstrap.mjs', 'skills'];
+const payloadPaths = [...legacyPayloadPaths, 'scripts/grok-build-adapter.mjs'];
 const releaseCorpus = parseScenarioCorpus(await readFile(join(repository, 'evals/cursor-subagent-scenarios.v1.json'), 'utf8'));
 const packageCanaryScenario = releaseCorpus.scenarios.find(({ scenario_kind: kind }) => kind === 'package-canary-reference');
 const packageCanaryId = packageCanaryScenario.scenario_id;
@@ -67,9 +68,9 @@ async function writeReleaseChildResult(destination, result) {
   await rename(temporary, destination);
 }
 
-async function copyPayload(destination, sourceRoot = repository) {
+async function copyPayload(destination, sourceRoot = repository, paths = payloadPaths) {
   await mkdir(destination);
-  for (const path of payloadPaths) {
+  for (const path of paths) {
     await mkdir(join(destination, path, '..'), { recursive: true });
     await cp(join(sourceRoot, path), join(destination, path), { recursive: true });
   }
@@ -177,13 +178,13 @@ export class McpClient {
   }
 }
 
-async function installAndDiscover(layout, executables, adapterCommand, env, runtimeEnv = {}, operation = 'install') {
+async function installAndDiscover(layout, executables, adapterCommand, env, runtimeEnv = {}, operation = 'install', bootstrap = runBootstrap) {
   await mkdir(layout.configRoot, { recursive: true });
   const bootstrapEnv = {
     ...env, CURSOR_SUBAGENT_CODEX_ADAPTER_COMMAND: JSON.stringify(adapterCommand),
     CURSOR_SUBAGENT_ADAPTER_CONFIG_ROOT: layout.configRoot, CODEX_HOME: layout.configRoot,
   };
-  const installed = await runBootstrap([operation, '--source-root', layout.source,
+  const installed = await bootstrap([operation, '--source-root', layout.source,
     '--managed-marketplace-root', layout.managed, '--node-executable', executables.node,
     '--codex-executable', executables.codex, '--agent-executable', executables.agent,
     '--allowed-workspace-root', layout.workspace], { env: bootstrapEnv });
@@ -422,6 +423,26 @@ export async function runLiveCanary(env = process.env, hooks = {}) {
 
 test('credential-free release gate installs, discovers and starts the published MCP payload', deterministicReleaseGate);
 
+test('portable payload installs and invokes the opted-in Grok Build adapter', async (t) => {
+  const layout = await makeLayout('grok-build-release-');
+  t.after(() => rm(layout.root, { recursive: true, force: true }));
+  const executable = await realpath(process.execPath);
+  const env = { ...process.env, FAKE_CODEX_STATE: layout.state, FAKE_CODEX_EXPECT_CONFIG_ROOT: layout.configRoot };
+  const client = await installAndDiscover(layout, { node: executable, codex: executable, agent: executable }, [executable, fakeAdapter], env, {
+    CURSOR_SUBAGENT_BACKEND: 'grok-build', GROK_BUILD_COMMAND: executable,
+    CURSOR_SUBAGENT_ADAPTER_ARGS: JSON.stringify([join(repository, 'tests/fixtures/fake-grok-build.mjs')]),
+  });
+  t.after(() => client.close());
+  const handle = await client.tool('cursor_start_session', {
+    cwd: layout.workspace, mode: 'agent', model: 'grok-4.7', effort: 'high', fast: false, context_window: 500000,
+  });
+  assert.equal(handle.session_state, 'live', JSON.stringify(handle));
+  assert.equal(handle.context_window, 500000);
+  await client.tool('cursor_close_session', { session_id: handle.session_id });
+  await client.close();
+});
+
+
 test('installed runtime and skill cross close/restart upgrade and rollback boundaries', async (t) => {
   const layout = await makeLayout('cursor-release-generations-');
   t.after(() => rm(layout.root, { recursive: true, force: true }));
@@ -429,9 +450,10 @@ test('installed runtime and skill cross close/restart upgrade and rollback bound
   const archive = join(layout.root, 'previous.tar');
   const execute = promisify(execFile);
   // Missing history fails closed: an invented legacy schema is not an installed predecessor.
-  await execute('git', ['archive', '--format=tar', `--output=${archive}`, PRE_SW_REVISION, ...payloadPaths], { cwd: repository });
+  await execute('git', ['archive', '--format=tar', `--output=${archive}`, PRE_SW_REVISION, ...legacyPayloadPaths], { cwd: repository });
   await mkdir(previous);
   await execute('tar', ['-xf', archive, '-C', previous]);
+  const { runBootstrap: legacyBootstrap } = await import(pathToFileURL(join(previous, 'scripts/cursor-subagent-bootstrap.mjs')).href);
   const executable = await realpath(process.execPath);
   const env = { ...process.env, FAKE_CODEX_STATE: layout.state, FAKE_CODEX_EXPECT_CONFIG_ROOT: layout.configRoot,
     FAKE_ACP_EXPECT_CODEX_HOME: layout.configRoot };
@@ -445,11 +467,11 @@ test('installed runtime and skill cross close/restart upgrade and rollback bound
   for (const [generation, sourceRoot] of [['previous', previous], ['current', repository], ['rollback', previous]]) {
     await rm(layout.source, { recursive: true, force: true });
     await rm(layout.hiddenSource, { recursive: true, force: true });
-    await copyPayload(layout.source, sourceRoot);
     const current = generation === 'current';
+    await copyPayload(layout.source, sourceRoot, current ? payloadPaths : legacyPayloadPaths);
     const client = await installAndDiscover(layout, { node: executable, codex: executable, agent: executable },
       [executable, fakeAdapter], env, { ...runtimeEnv, FAKE_ACP_HOLD_PROMPT: current ? undefined : '1' },
-      generation === 'previous' ? 'install' : 'update');
+      generation === 'previous' ? 'install' : 'update', current ? runBootstrap : legacyBootstrap);
     t.after(() => client.close());
     const tools = (await client.request('tools/list')).result.tools;
     const waitSchema = tools.find(({ name }) => name === 'cursor_wait').inputSchema.properties;

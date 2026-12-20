@@ -278,6 +278,7 @@ test('MCP server fails closed when its packaged manifest version is corrupted', 
     const copiedServer = join(root, 'scripts', 'cursor-subagent-mcp.mjs');
     copyFileSync(server, copiedServer);
     copyFileSync(new URL('../scripts/cursor-model-adapter.mjs', import.meta.url), join(root, 'scripts', 'cursor-model-adapter.mjs'));
+    copyFileSync(new URL('../scripts/grok-build-adapter.mjs', import.meta.url), join(root, 'scripts', 'grok-build-adapter.mjs'));
     writeFileSync(join(root, '.codex-plugin', 'plugin.json'), manifest, 'utf8');
 
     const child = spawn(process.execPath, [copiedServer], { stdio: ['ignore', 'ignore', 'pipe'] });
