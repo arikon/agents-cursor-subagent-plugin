@@ -119,6 +119,16 @@ test('CLI install requires the recording proxy as a managed payload owner entry'
   await assert.rejects(lstat(context.managed), { code: 'ENOENT' });
 });
 
+test('CLI install refuses a runtime whose Grok Build import has no module', async (t) => {
+  const context = await fixture(t);
+  await rm(join(context.source, 'scripts/grok-build-adapter.mjs'));
+  const result = await bootstrapCli(['install', ...context.common], context.env);
+  assert.equal(result.code, 1);
+  assert.equal(result.envelope.error_code, 'invalid_payload');
+  assert.match(result.envelope.message, /grok-build-adapter/);
+  await assert.rejects(lstat(context.managed), { code: 'ENOENT' });
+});
+
 test('CLI install rejects a package without its required skill tree', async (t) => {
   const context = await fixture(t);
   await rm(join(context.source, 'skills'), { recursive: true });

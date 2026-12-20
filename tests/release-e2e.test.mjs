@@ -6,7 +6,7 @@ import { createInterface } from 'node:readline';
 import { join } from 'node:path';
 import { homedir, tmpdir } from 'node:os';
 import test from 'node:test';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import { MARKER_NAME, normalizeManifestBytes, runBootstrap } from '../scripts/cursor-subagent-bootstrap.mjs';
 import { materializeScenario, parseScenarioCorpus } from '../scripts/cursor-eval-scenario.mjs';
@@ -178,13 +178,13 @@ export class McpClient {
   }
 }
 
-async function installAndDiscover(layout, executables, adapterCommand, env, runtimeEnv = {}, operation = 'install', bootstrap = runBootstrap) {
+async function installAndDiscover(layout, executables, adapterCommand, env, runtimeEnv = {}, operation = 'install') {
   await mkdir(layout.configRoot, { recursive: true });
   const bootstrapEnv = {
     ...env, CURSOR_SUBAGENT_CODEX_ADAPTER_COMMAND: JSON.stringify(adapterCommand),
     CURSOR_SUBAGENT_ADAPTER_CONFIG_ROOT: layout.configRoot, CODEX_HOME: layout.configRoot,
   };
-  const installed = await bootstrap([operation, '--source-root', layout.source,
+  const installed = await runBootstrap([operation, '--source-root', layout.source,
     '--managed-marketplace-root', layout.managed, '--node-executable', executables.node,
     '--codex-executable', executables.codex, '--agent-executable', executables.agent,
     '--allowed-workspace-root', layout.workspace], { env: bootstrapEnv });
@@ -453,7 +453,6 @@ test('installed runtime and skill cross close/restart upgrade and rollback bound
   await execute('git', ['archive', '--format=tar', `--output=${archive}`, PRE_SW_REVISION, ...legacyPayloadPaths], { cwd: repository });
   await mkdir(previous);
   await execute('tar', ['-xf', archive, '-C', previous]);
-  const { runBootstrap: legacyBootstrap } = await import(pathToFileURL(join(previous, 'scripts/cursor-subagent-bootstrap.mjs')).href);
   const executable = await realpath(process.execPath);
   const env = { ...process.env, FAKE_CODEX_STATE: layout.state, FAKE_CODEX_EXPECT_CONFIG_ROOT: layout.configRoot,
     FAKE_ACP_EXPECT_CODEX_HOME: layout.configRoot };
@@ -471,12 +470,15 @@ test('installed runtime and skill cross close/restart upgrade and rollback bound
     await copyPayload(layout.source, sourceRoot, current ? payloadPaths : legacyPayloadPaths);
     const client = await installAndDiscover(layout, { node: executable, codex: executable, agent: executable },
       [executable, fakeAdapter], env, { ...runtimeEnv, FAKE_ACP_HOLD_PROMPT: current ? undefined : '1' },
-      generation === 'previous' ? 'install' : 'update', current ? runBootstrap : legacyBootstrap);
+      generation === 'previous' ? 'install' : 'update');
     t.after(() => client.close());
     const tools = (await client.request('tools/list')).result.tools;
     const waitSchema = tools.find(({ name }) => name === 'cursor_wait').inputSchema.properties;
     assert.equal(Object.hasOwn(waitSchema, 'after_event_id'), !current);
     assert.equal(Object.hasOwn(waitSchema, 'after_progress_revision'), !current);
+    const installedAdapter = join(installedRoot, 'scripts/grok-build-adapter.mjs');
+    if (current) assert((await lstat(installedAdapter)).isFile());
+    else await assert.rejects(lstat(installedAdapter), { code: 'ENOENT' });
     const installedSkill = await readFile(join(installedRoot, 'skills/cursor-subagent/SKILL.md'), 'utf8');
     assert.equal(installedSkill, await readFile(join(sourceRoot, 'skills/cursor-subagent/SKILL.md'), 'utf8'));
     assert.equal(installedSkill.includes('after_event_id'), !current);
