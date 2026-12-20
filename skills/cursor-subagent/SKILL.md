@@ -19,7 +19,8 @@ Cursor.
    explicit strategy if absent, never infer it from `default_optimize_for`.
    For a model list or unknown ID, use `cursor_list_models`; reuse canonical IDs
    and clarify ambiguous families. Pass only user-supplied optional launch choices unchanged,
-   including `fast:false`; runtime resolves/verifies variants. Do not infer
+   including `fast:false` and, on Grok Build with an explicit model,
+   `context_window`; runtime resolves/verifies variants. Do not infer
    combinations, heal rejected choices, emulate unlisted controls, use CLI/shell
    bypasses, or write global/auth configuration. Report discovery failure and
    missing-key guidance without fallback. A retained catalog does not guarantee
@@ -51,7 +52,8 @@ Cursor.
    - Snapshot: supply all evidence in the prompt and include exactly `do not use
      tools`; `do not search the workspace`; `do not inspect files after the snapshot`.
 
-   Omit `plugin_dirs` unless the user supplied absolute local Agent Plugin roots;
+   On Cursor Agent, omit `plugin_dirs` unless the user supplied absolute local Agent
+   Plugin roots;
    pass them unchanged, not installed-skill or inferred workspace paths. Runtime
    owns canonicalization, existence and allowed roots. Report `invalid_args` or
    `scope_rejected` without copying/substituting roots, widening scope or injecting

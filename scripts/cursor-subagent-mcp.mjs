@@ -2,6 +2,7 @@
 import { readFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { ModelAdapterError, parseModelCatalog, resolveModelSelection, verifyModelSelection } from './cursor-model-adapter.mjs';
+import { GROK_BUILD_ADAPTER } from './grok-build-adapter.mjs';
 import { spawn } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
 import { lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, writeFileSync } from 'node:fs';
@@ -76,15 +77,16 @@ function readRoots(env) {
     return canonical;
   }))];
 }
-const cursorCommand = (env) => env.CURSOR_AGENT_COMMAND || 'cursor-agent';
-function cursorArgs(env, launch = DEFAULT_LAUNCH) {
-  const modelArgv = ADAPTER.modelArgv(launch);
-  const pluginArgv = ADAPTER.pluginArgv(launch.plugin_dirs);
-  if (!env.CURSOR_SUBAGENT_ADAPTER_ARGS) return ADAPTER.sessionArgv(modelArgv, pluginArgv);
+const agentCommand = (runtime) => runtime.grokBuild
+  ? runtime.env.GROK_BUILD_COMMAND || 'grok' : runtime.env.CURSOR_AGENT_COMMAND || 'cursor-agent';
+function agentArgs(env, adapter, launch) {
+  const modelArgv = adapter.modelArgv(launch);
+  const pluginArgv = adapter.pluginArgv(launch.plugin_dirs);
+  if (!env.CURSOR_SUBAGENT_ADAPTER_ARGS) return adapter.sessionArgv(modelArgv, pluginArgv);
   try {
     const args = JSON.parse(env.CURSOR_SUBAGENT_ADAPTER_ARGS);
     if (!Array.isArray(args) || !args.every((value) => typeof value === 'string')) throw new Error();
-    return [...args, ...ADAPTER.fixturePolicyArgv, ...modelArgv, ...pluginArgv];
+    return [...args, ...adapter.fixturePolicyArgv, ...modelArgv, ...pluginArgv];
   } catch { throw new Error('invalid adapter fixture arguments'); }
 }
 function cursorVersionArgs(env) {
@@ -122,6 +124,7 @@ export const ADAPTER = Object.freeze({
   sessionArgv: (modelArgv, pluginArgv = []) => ['--auto-review', '--sandbox', 'enabled', ...modelArgv, ...pluginArgv, 'acp'],
   initialize: () => ({ protocolVersion: 1, clientCapabilities: { fs: { readTextFile: true, writeTextFile: true }, terminal: false, _meta: { parameterizedModelPicker: true } }, clientInfo: { name: 'agents-cursor-subagent-plugin', version: MANIFEST_VERSION } }),
   methods: { auth: 'authenticate', sessionNew: 'session/new', sessionLoad: 'session/load', setMode: 'session/set_mode', prompt: 'session/prompt', cancel: 'session/cancel', todos: 'cursor/update_todos', task: 'cursor/task', image: 'cursor/generate_image', read: 'fs/read_text_file', write: 'fs/write_text_file' },
+  modeId: (mode) => mode,
   loadParams: (sessionId, cwd) => ({ sessionId, cwd, mcpServers: [] }),
   admitModeState: admittedModeState,
   admitLoadResult: (result) => !Object.hasOwn(result || {}, 'sessionId') && admittedModeState(result),
@@ -247,7 +250,11 @@ function admitModelParams(args) {
   if (args.optimize_for !== undefined && !['cost', 'balanced', 'intelligence'].includes(optimize_for)) fail('invalid_args', 'invalid optimize_for');
   if ((model === 'auto-smart') !== (optimize_for !== null)) fail('invalid_args', 'auto-smart requires explicit optimize_for; other models forbid it');
   if (['auto', 'default'].includes(model) && (effort !== null || fast !== null)) fail('invalid_args', 'default model policy does not accept model parameters');
-  return { model, effort, fast, optimize_for };
+  const context_window = args.context_window === undefined ? null : args.context_window;
+  if (args.context_window !== undefined && (!Number.isSafeInteger(context_window) || context_window <= 0)) {
+    fail('invalid_args', 'context_window must be a positive integer');
+  }
+  return { model, effort, fast, optimize_for, context_window };
 }
 function admitLaunchParams(args, canonicalPluginDir) {
   if (args.plugin_dirs === undefined) return { ...admitModelParams(args), plugin_dirs: [] };
@@ -285,15 +292,18 @@ function captureTerminalReceipt(session, turn) {
 function terminalReceipt(_session, turn) {
   return turn?.terminal_receipt ?? undefined;
 }
-const MODEL_KEYS = ['model', 'effort', 'fast', 'optimize_for'];
+const MODEL_KEYS = ['model', 'effort', 'fast', 'optimize_for', 'context_window'];
 const LAUNCH_KEYS = [...MODEL_KEYS, 'plugin_dirs'];
 
 class SessionRecord {
   constructor(runtime, cwd, mode, launch = DEFAULT_LAUNCH) {
     this.runtime = runtime; this.id = opaqueId(); this.cwd = cwd; this.mode = mode;
     this.model = launch.model; this.effort = launch.effort; this.fast = launch.fast; this.optimize_for = launch.optimize_for; this.selection = launch.selection;
+    this.contextWindow = launch.context_window;
+    this.catalog = null;
     this.plugin_dirs = launch.plugin_dirs;
-    this.run_mode = 'auto_review'; this.sandbox = 'enabled'; this.session_state = 'starting';
+    this.run_mode = runtime.grokBuild ? 'accept_edits' : 'auto_review';
+    this.sandbox = runtime.grokBuild ? 'workspace' : 'enabled'; this.session_state = 'starting';
     this.failure_kind = null; this.terminal_reason = null; this.active = null; this.last = null;
     this.provider_error = null;
     this.initStderr = Buffer.alloc(0); this.stderrEnded = null;
@@ -327,6 +337,7 @@ class SessionRecord {
     return {
       session_id: this.id, session_state: this.session_state, cwd: this.cwd, mode: this.mode,
       model: this.model, effort: this.effort, fast: this.fast, optimize_for: this.optimize_for,
+      ...(this.contextWindow != null ? { context_window: this.contextWindow } : {}),
       plugin_dirs: this.plugin_dirs,
       cursor_session_id: this.cursor_session_id, run_mode: this.run_mode, sandbox: this.sandbox,
       failure_kind: this.failure_kind, terminal_reason: this.terminal_reason, last_event_id: this.nextEvent - 1,
@@ -369,7 +380,7 @@ class SessionRecord {
       if (this.session_state !== 'starting') return;
       this.installedCursorVersion = await this.withTimeout(this.probeCursorVersion(childEnv), Math.max(1, LIMITS.initMs - (Date.now() - initStartedAt)), 'init_timeout');
       if (this.session_state !== 'starting') return;
-      this.child = spawn(cursorCommand(this.runtime.env), cursorArgs(this.runtime.env, {
+      this.child = spawn(agentCommand(this.runtime), agentArgs(this.runtime.env, this.runtime.adapter, {
         model: this.model, selection: this.selection, plugin_dirs: this.plugin_dirs,
       }), { cwd: this.cwd, stdio: ['pipe', 'pipe', 'pipe'], env: childEnv });
       this.captureStartupStderr(this.child);
@@ -399,7 +410,7 @@ class SessionRecord {
   }
   probeCursorVersion(childEnv) {
     return new Promise((resolveVersion, reject) => {
-      const child = spawn(cursorCommand(this.runtime.env), cursorVersionArgs(this.runtime.env), { cwd: this.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv }); this.child = child;
+      const child = spawn(agentCommand(this.runtime), cursorVersionArgs(this.runtime.env), { cwd: this.cwd, stdio: ['ignore', 'pipe', 'pipe'], env: childEnv }); this.child = child;
       this.captureStartupStderr(child);
       const chunks = []; let size = 0; let overflow = false; let timer; let settled = false;
       const finish = (code) => {
@@ -446,32 +457,43 @@ class SessionRecord {
     return Promise.race([promise, new Promise((_, reject) => { timer = setTimeout(() => reject(new DomainError(kind, kind)), ms); })]).finally(() => clearTimeout(timer));
   }
   async initialize() {
+    const adapter = this.runtime.adapter;
+    const methods = ADAPTER.methods;
     const initialized = await this.request('initialize', ADAPTER.initialize(this.mode));
-    if (!ADAPTER.admitInitialize(initialized)) fail('protocol_error', 'ACP adapter admission failed');
-    // Cursor initializes native/API-key authentication before ACP; cursor_login
-    // is an interactive login operation and may clear credentials/open a browser.
-    if (this.resumeCursorSessionId) {
-      const loaded = await this.request(ADAPTER.methods.sessionLoad, ADAPTER.loadParams(this.resumeCursorSessionId, this.cwd));
-      if (!ADAPTER.admitLoadResult(loaded, this.resumeCursorSessionId)) fail('protocol_error', 'ACP session/load result is not admitted');
-      if (this.selection) verifyModelSelection(loaded, this.selection);
-      this.cursorSessionId = this.resumeCursorSessionId;
-      this.cursor_session_id = this.resumeCursorSessionId;
-      if (loaded.modes?.currentModeId && loaded.modes.currentModeId !== this.mode) {
-        await this.applyProviderMode(this.mode);
-      }
-      return;
+    if (!adapter.admitInitialize(initialized)) fail('protocol_error', 'ACP adapter admission failed');
+    if (this.runtime.grokBuild) {
+      const auth = await this.request(methods.auth, { methodId: 'cached_token' });
+      if (!adapter.admitAuthentication(auth)) fail('protocol_error', 'Grok Build did not confirm cached subscription authentication');
     }
-    const created = await this.request(ADAPTER.methods.sessionNew, { cwd: this.cwd, mcpServers: [] });
-    if (!validText(created?.sessionId) || !created.sessionId) fail('protocol_error', 'ACP session/new returned invalid session ID');
-    if (!ADAPTER.admitModeState(created)) fail('protocol_error', 'ACP adapter mode admission failed');
-    if (this.selection) verifyModelSelection(created, this.selection);
-    this.cursorSessionId = created.sessionId;
-    this.cursor_session_id = created.sessionId;
-    if (created.modes.currentModeId !== this.mode) await this.applyProviderMode(this.mode);
+    const resumed = this.resumeCursorSessionId;
+    const result = resumed
+      ? await this.request(methods.sessionLoad, ADAPTER.loadParams(resumed, this.cwd))
+      : await this.request(methods.sessionNew, { cwd: this.cwd, mcpServers: [] });
+    if (resumed) {
+      if (!adapter.admitLoadResult(result, resumed)) fail('protocol_error', 'ACP session/load result is not admitted');
+    } else {
+      if (!validText(result?.sessionId) || !result.sessionId) fail('protocol_error', 'ACP session/new returned invalid session ID');
+      if (!adapter.admitModeState(result)) fail('protocol_error', 'ACP adapter mode admission failed');
+    }
+    this.cursorSessionId = resumed || result.sessionId;
+    if (this.runtime.grokBuild) {
+      this.catalog = adapter.models(result);
+      if (!this.catalog) fail('protocol_error', 'Grok Build session did not provide its model catalog');
+      if (!['auto', 'default'].includes(this.model)) {
+        const selected = { model: this.model, effort: this.effort, fast: this.fast, context_window: this.contextWindow };
+        if (!this.catalog.some((model) => model.id === selected.model)) fail('invalid_args', 'Unknown Grok Build model');
+        const reply = await this.request('session/set_model', adapter.modelParams(this.cursorSessionId, selected));
+        if (!adapter.confirmsModel(reply, selected)) fail('protocol_error', 'Grok Build did not confirm the requested model selection');
+      }
+    } else if (this.selection) {
+      verifyModelSelection(result, this.selection);
+    }
+    this.cursor_session_id = this.cursorSessionId;
+    if (result.modes.currentModeId !== adapter.modeId(this.mode)) await this.applyProviderMode(this.mode);
   }
   async applyProviderMode(mode) {
     const result = await this.withTimeout(
-      this.request(ADAPTER.methods.setMode, { sessionId: this.cursorSessionId, modeId: mode }),
+      this.request(ADAPTER.methods.setMode, { sessionId: this.cursorSessionId, modeId: this.runtime.adapter.modeId(mode) }),
       LIMITS.initMs,
       'mode_timeout',
     );
@@ -729,6 +751,10 @@ class SessionRecord {
 
 export class Runtime {
   constructor({ env = process.env, roots = readRoots(env), fetchModels = globalThis.fetch, readModelAuth = readFile } = {}) {
+    const backend = env.CURSOR_SUBAGENT_BACKEND || 'cursor-agent';
+    if (!['cursor-agent', 'grok-build'].includes(backend)) fail('invalid_args', 'Unknown subagent backend');
+    this.grokBuild = backend === 'grok-build';
+    this.adapter = this.grokBuild ? GROK_BUILD_ADAPTER : ADAPTER;
     this.env = env; this.roots = roots; this.sessions = new Map(); this.live = new Set();
     this.fetchModels = fetchModels; this.readModelAuth = readModelAuth; this.discovery = null; this.closed = false;
   }
@@ -762,6 +788,8 @@ export class Runtime {
     return apiKey;
   }
   async childEnvironment(signal) {
+    signal.throwIfAborted();
+    if (this.grokBuild) return this.adapter.childEnvironment(this.env);
     const apiKey = await this.readApiKey(signal);
     signal.throwIfAborted();
     const env = { ...this.env };
@@ -814,6 +842,12 @@ export class Runtime {
     }
   }
   async selectModel(launch) {
+    if (this.grokBuild) {
+      if (launch.plugin_dirs.length || launch.optimize_for != null) fail('invalid_args', 'Grok Build does not support plugin_dirs or optimize_for');
+      if (launch.context_window != null && ['auto', 'default'].includes(launch.model)) fail('invalid_args', 'context_window requires an explicit Grok Build model');
+      return;
+    }
+    if (launch.context_window != null) fail('invalid_args', 'context_window requires the Grok Build backend');
     if (!['auto', 'default'].includes(launch.model)) {
       try { launch.selection = resolveModelSelection(await this.discoverModels(), launch); }
       catch (error) { if (error instanceof ModelAdapterError) fail(error.error_code, error.message); throw error; }
@@ -878,7 +912,16 @@ export class Runtime {
   }
   async call(name, args) {
     assertAggregate(args);
-    if (name === 'cursor_list_models') { assertObject(args, [], []); return { models: (await this.discoverModels()).models }; }
+    if (name === 'cursor_list_models') {
+      assertObject(args, [], []);
+      if (!this.grokBuild) return { models: (await this.discoverModels()).models };
+      const handle = await this.start({ cwd: this.roots?.[0] ?? process.cwd(), mode: 'ask' });
+      const session = this.session(handle.session_id);
+      try {
+        if (handle.session_state !== 'live') fail('model_discovery_failed', 'Could not open a Grok Build session for model discovery');
+        return { models: session.catalog };
+      } finally { await session.shutdown(null, null); }
+    }
     if (name === 'cursor_delegate') {
       assertObject(args, ['cwd', 'mode', 'prompt', ...LAUNCH_KEYS], ['cwd', 'mode', 'prompt']);
       const startArgs = { cwd: args.cwd, mode: args.mode };
@@ -894,6 +937,7 @@ export class Runtime {
           model: sessionEnvelope.model,
           ...(sessionEnvelope.effort != null ? { effort: sessionEnvelope.effort } : {}),
           ...(sessionEnvelope.fast != null ? { fast: sessionEnvelope.fast } : {}),
+          ...(sessionEnvelope.context_window != null ? { context_window: sessionEnvelope.context_window } : {}),
           ...(sessionEnvelope.optimize_for != null ? { optimize_for: sessionEnvelope.optimize_for } : {}),
         };
       }
@@ -1024,6 +1068,7 @@ const idFields = (...keys) => Object.fromEntries(keys.map((key) => [key, string]
 const modeEnum = { type: 'string', enum: ['ask', 'plan', 'agent'] };
 const modelFields = {
   model: modelString, effort: effortString, fast: { type: 'boolean' }, optimize_for: { type: 'string', enum: ['cost', 'balanced', 'intelligence'] },
+  context_window: { type: 'integer', minimum: 1 },
   plugin_dirs: { type: 'array', minItems: 1, items: string },
 };
 const answerItem = schema({ question_id: string, selected_option_ids: { type: 'array', minItems: 1, items: string } }, ['question_id', 'selected_option_ids']);

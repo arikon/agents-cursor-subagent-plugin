@@ -244,6 +244,15 @@ export const PROJECT_SEMANTIC_REGISTRY = Object.freeze({
         Object.freeze({"capability": "cursor-task-delegation", "requirement": "Skill workflow делегирования", "replacementReason": "Add the user-approved model discovery and bounded startup diagnostics without changing other runtime or workflow behavior.", "sourceDigest": "3f8e7fb5f3dcd228e1bab34f444e93e791f0fd600ddb2f6668ac416769254a4d", "replacementDigest": "4d5318db0fbf25ccee2ea6f5dfd9176969c0e57d93a77cbc53c961e8ab4e8796"}),
       ]),
     }),
+    Object.freeze({
+      id: "add-grok-build-acp",
+      capability: "cursor-acp-session-runtime",
+      specDirectory: "cursor-acp-session-runtime",
+      ownerClaim: "Контракт запуска и выбора модели принадлежит `cursor-acp-session-runtime`.",
+      invariantIds: Object.freeze(["GB-1", "GB-2"]),
+      ownedRequirements: Object.freeze(["Подключение Grok Build", "Каталог и профиль Grok Build"]),
+      modified: Object.freeze([]),
+    }),
   ]),
   roles: changeIds,
 });

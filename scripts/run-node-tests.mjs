@@ -17,7 +17,8 @@ export const SCRUBBED_ENV = Object.freeze([
 ]);
 // Deterministic lanes must not inherit the host proxy configuration: recent
 // Node versions emit an experimental warning merely from those variables.
-const DETERMINISTIC_ENV_REMOVALS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy']);
+const DETERMINISTIC_ENV_REMOVALS = Object.freeze(['HTTP_PROXY', 'HTTPS_PROXY', 'ALL_PROXY', 'http_proxy', 'https_proxy', 'all_proxy',
+  'CURSOR_SUBAGENT_BACKEND', 'GROK_BUILD_COMMAND']);
 const componentTests = Object.freeze([
   'tests/check-openspec-semantics.test.mjs', 'tests/coverage-audit.test.mjs', 'tests/eval-token-usage.test.mjs',
   'tests/codex-client-integration-component.test.mjs', 'tests/facade.test.mjs', 'tests/release-e2e-component.test.mjs', 'tests/codex-client-oracle-component.test.mjs', 'tests/run-cursor-skill-eval-component.test.mjs', 'tests/bootstrap-component.test.mjs', 'tests/codex-app-server-client-component.test.mjs', 'tests/node-test-reporter-v22.test.mjs',
@@ -26,7 +27,7 @@ const integrationTests = Object.freeze([
   'tests/bootstrap-cli.test.mjs', 'tests/cursor-skill-eval.test.mjs', 'tests/cursor-skill-eval-component.test.mjs', 'tests/eval-closeout.test.mjs', 'tests/bootstrap-adapter.test.mjs', 'tests/bootstrap-lifecycle.test.mjs', 'tests/bootstrap-recovery.test.mjs', 'tests/codex-app-server-client.test.mjs', 'tests/eval-matrix.test.mjs', 'tests/eval-closeout-cli.test.mjs', 'tests/publish-model-baseline.test.mjs',
   'tests/mcp-smoke.test.mjs', 'tests/mcp-transport.test.mjs', 'tests/node-test-supervisor.test.mjs', 'tests/eval-replay.test.mjs',
   'tests/run-cursor-skill-eval.test.mjs', 'tests/runtime-admission.test.mjs', 'tests/runtime-interaction.test.mjs',
-  'tests/runtime-callbacks-results.test.mjs', 'tests/runtime-lifecycle.test.mjs', 'tests/model-discovery.test.mjs',
+  'tests/runtime-callbacks-results.test.mjs', 'tests/runtime-lifecycle.test.mjs', 'tests/grok-build-adapter.test.mjs', 'tests/model-discovery.test.mjs',
 ]);
 const unitTests = Object.freeze([...componentTests, ...integrationTests]);
 const EVAL_OPT_INS = Object.freeze({
@@ -38,7 +39,7 @@ const EVAL_OPT_INS = Object.freeze({
 });
 const productSources = Object.freeze([
   'scripts/check-openspec-semantics.mjs', 'scripts/codex-app-server-client.mjs', 'scripts/cursor-eval-scenario.mjs', 'scripts/cursor-skill-eval.mjs', 'scripts/eval-token-usage.mjs', 'scripts/openspec-semantic-registry.mjs',
-  'scripts/cursor-subagent-bootstrap.mjs', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/node-test-reporter-v22.mjs',
+  'scripts/cursor-subagent-bootstrap.mjs', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/grok-build-adapter.mjs', 'scripts/node-test-reporter-v22.mjs',
   'scripts/recording-mcp-proxy.mjs', 'scripts/run-cursor-skill-eval.mjs', 'scripts/run-node-tests.mjs', 'scripts/run-unit-coverage.mjs',
   'scripts/eval/run-cursor-skill-eval-matrix.mjs', 'scripts/eval/run-cursor-skill-eval-suite.mjs',
   'scripts/audit-node-coverage.mjs', 'scripts/eval/finalize-cursor-skill-eval.mjs', 'scripts/eval/publish-model-baseline.mjs', 'scripts/eval/replay-cursor-skill-eval.mjs',

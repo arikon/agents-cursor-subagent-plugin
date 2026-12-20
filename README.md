@@ -84,6 +84,30 @@ explains authentication and status checks. The file-store environment variable i
 an option of the supported Cursor Agent version used by this plugin; it is not
 documented on that page.
 
+## Use Grok Build (opt-in)
+
+Grok Build uses the existing local subscription login from `grok login`. Set
+`CURSOR_SUBAGENT_BACKEND=grok-build` in the MCP server environment. Set
+`GROK_BUILD_COMMAND` to an absolute CLI path if `grok` is missing from that
+server's `PATH`. Start a new MCP process to apply the backend selection. The
+adapter was tested with unified Grok Build 2.0.25.
+
+The `cursor_*` tools and session lifecycle are shared. Grok Build starts with
+its `workspace` sandbox and `acceptEdits`. Restrict `cwd` to a worktree or
+staged project assigned to the worker. Use `cursor_list_models` for the native
+model IDs. To request a specific profile, supply `model`, `effort`, `fast`, and
+optionally `context_window` in `cursor_delegate`, `cursor_start_session`, or
+`cursor_resume_session`. For example:
+
+```json
+{"model":"grok-4.7","effort":"high","fast":false,"context_window":500000}
+```
+
+A requested profile must match the model settings the CLI reports before the
+first prompt. `plugin_dirs` and `optimize_for` are available on the Cursor
+Agent backend. The Grok Build adapter uses cached subscription authentication
+and ignores API key environment variables.
+
 ## Install in Codex
 
 See the official [Codex plugin installation guide](https://learn.chatgpt.com/docs/plugins#plugin-browser-in-codex-cli).

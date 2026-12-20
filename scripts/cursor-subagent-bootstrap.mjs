@@ -279,14 +279,23 @@ async function collectTree(root, { excludeMarker = false } = {}) {
   await visit(root); return entries;
 }
 
+async function readPayloadFile(sourceRoot, path) {
+  const absolute = join(sourceRoot, path); const info = await lstat(absolute).catch(() => null);
+  if (!info?.isFile() || info.isSymbolicLink()) fail('invalid_payload', `required regular payload file is missing: ${path}`);
+  const content = await readFile(absolute);
+  return { path, content: path === '.codex-plugin/plugin.json' ? normalizeManifestBytes(content).bytes : content };
+}
+
 async function collectPayload(sourceRoot) {
-  const fixed = ['.codex-plugin/plugin.json', 'README.md', 'scripts/cursor-subagent-mcp.mjs', 'scripts/cursor-model-adapter.mjs', 'scripts/recording-mcp-proxy.mjs', 'scripts/cursor-subagent-bootstrap.mjs'];
+  const runtimePath = 'scripts/cursor-subagent-mcp.mjs';
+  const fixed = ['.codex-plugin/plugin.json', 'README.md', runtimePath, 'scripts/cursor-model-adapter.mjs', 'scripts/recording-mcp-proxy.mjs', 'scripts/cursor-subagent-bootstrap.mjs'];
   const entries = [];
-  for (const path of fixed) {
-    const absolute = join(sourceRoot, path); const info = await lstat(absolute).catch(() => null);
-    if (!info?.isFile() || info.isSymbolicLink()) fail('invalid_payload', `required regular payload file is missing: ${path}`);
-    const content = path === '.codex-plugin/plugin.json' ? normalizeManifestBytes(await readFile(absolute)).bytes : await readFile(absolute);
-    entries.push({ path, content });
+  for (const path of fixed) entries.push(await readPayloadFile(sourceRoot, path));
+  // Package the dependency declared by the source runtime, including during rollback.
+  const runtime = entries.find(({ path }) => path === runtimePath);
+  const grokImport = /\bfrom\s+['"]\.\/grok-build-adapter\.mjs['"]/;
+  if (grokImport.test(runtime.content.toString('utf8'))) {
+    entries.push(await readPayloadFile(sourceRoot, 'scripts/grok-build-adapter.mjs'));
   }
   const skillsRoot = join(sourceRoot, 'skills');
   const info = await lstat(skillsRoot).catch(() => null); if (!info?.isDirectory() || info.isSymbolicLink()) fail('invalid_payload', 'skills must be a regular directory');
